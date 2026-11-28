@@ -6,8 +6,8 @@ services:
       # Dockerfile. Defaults match flake.nix/CI; override from the host, e.g.:
       #   COMMIT=$(git rev-parse HEAD) docker compose build
       args:
-        VERSION: ${VERSION:dev}
-        COMMIT: ${COMMIT:dev}
+        VERSION: ${VERSION:-dev}
+        COMMIT: ${COMMIT:-dev}
     pull_policy: build
     env_file:
       - .env
