@@ -103,3 +103,25 @@ func TestParseDurationExt(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatLatency(t *testing.T) {
+	tests := []struct {
+		name     string
+		duration time.Duration
+		want     string
+	}{
+		{"zero", 0, "0s"},
+		{"sub-millisecond rounds up", 999 * time.Microsecond, "1ms"},
+		{"whole milliseconds", 42 * time.Millisecond, "42ms"},
+		{"larger unit", 1500 * time.Millisecond, "1.5s"},
+		{"sub-millisecond remainder rounds up", 42*time.Millisecond + 800*time.Microsecond, "43ms"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := formatLatency(tt.duration); got != tt.want {
+				t.Errorf("formatLatency(%v) = %q, want %q", tt.duration, got, tt.want)
+			}
+		})
+	}
+}
