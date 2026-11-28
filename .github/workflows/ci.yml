@@ -1,8 +1,11 @@
 name: ci
+# push only on the default branch, so pushing a feature branch does not run
+# this workflow twice (once for the push, once for the pull_request that the
+# same commit opens). The pull_request trigger below still runs on any branch.
 on:
   push:
     branches:
-      - "*"
+      - main
   pull_request:
     branches:
       - "*"
