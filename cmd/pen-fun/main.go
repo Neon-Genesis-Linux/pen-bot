@@ -18,6 +18,7 @@ import (
 )
 
 func main() {
+	core.Register()
 	community.Register()
 	moderation.Register()
 

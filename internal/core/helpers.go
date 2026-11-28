@@ -92,6 +92,11 @@ func FormatDuration(duration time.Duration) string {
 	}
 }
 
+// formatLatency renders a latency for display, rounded to the nearest millisecond.
+func formatLatency(d time.Duration) string {
+	return d.Round(time.Millisecond).String()
+}
+
 // longTerm matches the week and day units, which time.ParseDuration does not support.
 // A duration string is otherwise a sequence of <number><unit> terms, and no unit Go
 // does understand contains "w" or "d", so this cannot match a fragment of "ns", "us",
