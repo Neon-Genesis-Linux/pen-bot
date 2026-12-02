@@ -59,16 +59,14 @@ One root module, `github.com/Neon-Genesis-Linux/pen-bot`, one binary:
 `community` and `moderation` import `core` to register commands; `core` imports
 `db` to open the database. Nothing imports `core` back from `db` or `logger`.
 
-- **Registration order is a contract.** `community.Register()` and any
-  `core.RegisterIntents(...)` must run *before* `core.Start()` (see
-  `cmd/pen-fun/main.go`). Both append to package vars in
-  `internal/core/handler.go` that `Start` reads when syncing commands and opening
-  the gateway, so registering afterwards silently syncs nothing.
+- **Registration order is a contract.** Register commands, gateway intents,
+  and listeners *before* `core.Start()` (see `cmd/pen-fun/main.go`).
+  `Start` reads the registrations when it creates the client and syncs commands.
 - **A command takes two calls:** `core.RegisterCommands(...)` for the Discord
   definition, `core.Mux().SlashCommand("/name", h)` for the handler. Subcommands
   nest via `core.Mux().Route("/name", ...)` with `"/sub"` paths — see
-  `internal/community/xkcd.go`. Slash commands only; prefix commands were
-  removed in a breaking change.
+  `internal/community/xkcd.go`. Snippets also register a message context
+  command and a dedicated gateway listener for `@bot s`.
 - `internal/logger` works solely through a blank import; its `init` is the whole
   package. Drop `_ ".../internal/logger"` and the build still compiles while the
   bot silently falls back to slog's default handler.
@@ -87,8 +85,8 @@ One root module, `github.com/Neon-Genesis-Linux/pen-bot`, one binary:
 - `intrange`: `for i := range n`. `errorlint`: `errors.Is`, not `==`.
 - `goimports` `local-prefixes` is the module path, so three groups: stdlib,
   third-party, `github.com/Neon-Genesis-Linux/pen-bot/...`.
-- `revive` runs a curated rule list that deliberately omits `exported` and
-  `package-comments`, so absent doc comments slip through the linter.
+- `revive` runs a curated rule list that includes `exported` and
+  `package-comments`.
 - `_test.go` files are exempt from `errcheck`, `gosec`, `unparam`,
   `exhaustruct_v5`.
 

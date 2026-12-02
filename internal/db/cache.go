@@ -32,8 +32,7 @@ func SetCacheEntry(key string, valueJSON []byte, ttl time.Duration) {
 
 // GetCacheEntry returns the value stored under key, and whether it was found.
 //
-// An expired entry is deleted and reported as absent, so callers never see a
-// value past its time to live.
+// An expired entry is reported as absent; StartCleanup removes it.
 func GetCacheEntry(key string) ([]byte, bool) {
 	mcMu.RLock()
 	e, ok := mc[key]
@@ -42,12 +41,18 @@ func GetCacheEntry(key string) ([]byte, bool) {
 		return nil, false
 	}
 	if !e.expiresAt.IsZero() && time.Now().After(e.expiresAt) {
-		mcMu.Lock()
-		delete(mc, key)
-		mcMu.Unlock()
 		return nil, false
 	}
 	return e.data, true
+}
+
+// TakeCacheEntry atomically removes an entry and reports whether it was live.
+func TakeCacheEntry(key string) bool {
+	mcMu.Lock()
+	defer mcMu.Unlock()
+	entry, ok := mc[key]
+	delete(mc, key)
+	return ok && (entry.expiresAt.IsZero() || time.Now().Before(entry.expiresAt))
 }
 
 // DeleteCacheEntry removes the value stored under key, if any.
