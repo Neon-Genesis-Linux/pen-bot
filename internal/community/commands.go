@@ -12,4 +12,5 @@ func Register() {
 	registerXkcdCommands()
 	registerTldrCommands()
 	registerTimezoneCommands()
+	registerSnippetCommands()
 }

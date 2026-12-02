@@ -2,9 +2,48 @@ package db
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 )
+
+func TestSnippetMetadataMigrationKeepsSavedSnippet(t *testing.T) {
+	database, err := New(Config{Path: filepath.Join(t.TempDir(), "pen-bot.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	ctx := t.Context()
+	if err := ensureSchemaMigrations(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"001_init_schema.sql", "002_snippets.sql"} {
+		ddl, err := migrationsFS.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := applyMigration(ctx, database, name, string(ddl)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := database.ExecContext(ctx, `
+		INSERT INTO snippets (guild_id, name, owner_id, content, locked, cooldown_until)
+		VALUES ('100', 'original', '200', 'saved text', 1, CAST(unixepoch('now', 'subsec') * 1000 AS INTEGER) + 60000)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyMigrations(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	got, err := GetSnippet(ctx, database, "100", "original")
+	if err != nil || got.Content != "saved text" || got.OwnerID != "200" || !got.Locked ||
+		got.Revision != 1 || len(got.Aliases) != 0 || len(got.Tags) != 0 {
+		t.Fatalf("migrated snippet = %+v, %v", got, err)
+	}
+	if _, err := ClaimSnippetByName(ctx, database, "100", "original"); !errors.Is(err, ErrSnippetOnCooldown) {
+		t.Fatalf("migrated cooldown = %v", err)
+	}
+}
 
 // TestApplyMigrationHandlesSemicolonInLiteral checks that a migration
 // containing a semicolon inside a string literal is applied whole.

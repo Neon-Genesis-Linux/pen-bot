@@ -5,11 +5,13 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/disgoorg/disgo"
 	"github.com/disgoorg/disgo/bot"
+	"github.com/disgoorg/disgo/cache"
 	"github.com/disgoorg/disgo/gateway"
 	"github.com/disgoorg/disgo/handler"
 	"github.com/disgoorg/snowflake/v2"
@@ -36,18 +38,45 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 	}
 	slog.Info("configured gateway intents", slog.Int64("intents", int64(requiredIntents)))
 
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Reopen the process-wide group in case Start runs again in this process.
+	backgroundWorkers.reset()
+	router.DefaultContext(func() context.Context { return runCtx })
+	var databaseStartup sync.WaitGroup
+	listeners := make([]bot.EventListener, 0, 1+len(eventListeners))
+	listeners = append(listeners, newInteractionListener(runCtx, router, &backgroundWorkers))
+	for _, create := range eventListeners {
+		listeners = append(listeners, create(runCtx))
+	}
 	client, err := disgo.New(token,
 		bot.WithGatewayConfigOpts(
 			gateway.WithIntents(requiredIntents),
 		),
-		bot.WithEventListeners(router),
+		bot.WithCacheConfigOpts(cache.WithCaches(cache.FlagGuilds, cache.FlagChannels, cache.FlagRoles, cache.FlagMembers)),
+		bot.WithEventListeners(listeners...),
 	)
 	if err != nil {
 		return err
 	}
-	defer client.Close(ctx)
+	defer func() {
+		cancel()
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer closeCancel()
+		// Let in-flight handlers finish their responses before closing the
+		// REST client. New gateway events are dropped because runCtx is
+		// cancelled and the worker group refuses new work.
+		backgroundWorkers.stopAndWait()
+		client.Close(closeCtx)
+		databaseStartup.Wait()
+		db.CloseDB()
+	}()
 
-	if err = handler.SyncCommands(client, commandDefs, guildIDs); err != nil {
+	commands := commandDefs
+	if len(guildIDs) > 0 {
+		commands = commandsForGuildSync(commands)
+	}
+	if err = handler.SyncCommands(client, commands, guildIDs); err != nil {
 		return err
 	}
 
@@ -55,8 +84,10 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 		return err
 	}
 
-	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
-	defer cleanupCancel()
+	s := make(chan os.Signal, 1)
+	signal.Notify(s, syscall.SIGINT, syscall.SIGTERM)
+	defer signal.Stop(s)
+
 	cleanupInterval := db.ParseCleanupIntervalEnv("DB_CACHE_CLEANUP_INTERVAL", 15)
 	go func() {
 		defer func() {
@@ -64,24 +95,21 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 				slog.Error("cache cleanup panicked", "recover", r)
 			}
 		}()
-		db.StartCleanup(cleanupCtx, cleanupInterval)
+		db.StartCleanup(runCtx, cleanupInterval)
 	}()
 
+	databaseStartup.Add(1)
 	go func() {
+		defer databaseStartup.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("db connect panicked", "recover", r)
 			}
 		}()
-		connectDBWithRetry(ctx)
+		connectDBWithRetry(runCtx)
 	}()
 
-	defer db.CloseDB()
-
 	slog.Info("pen bot is now running. Press CTRL-C to exit.")
-	s := make(chan os.Signal, 1)
-	signal.Notify(s, syscall.SIGINT, syscall.SIGTERM, os.Interrupt)
-
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -102,11 +130,17 @@ func connectDBWithRetry(ctx context.Context) {
 	var err error
 
 	for attempt := range 10 {
-		dbClient, err = db.NewFromEnv()
+		if ctx.Err() != nil {
+			return
+		}
+		dbClient, err = db.NewFromEnvContext(ctx)
 		if err == nil {
 			break
 		}
 		slog.Warn("db connection attempt failed", "attempt", attempt+1, "error", err)
+		if attempt == 9 {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -119,11 +153,17 @@ func connectDBWithRetry(ctx context.Context) {
 	}
 
 	if err := db.ApplyMigrations(ctx, dbClient); err != nil {
-		slog.Error("db migration failed", "error", err)
+		if ctx.Err() == nil {
+			slog.Error("db migration failed", "error", err)
+		}
 		_ = dbClient.Close()
 		return
 	}
 
+	if ctx.Err() != nil {
+		_ = dbClient.Close()
+		return
+	}
 	db.SetGlobalDB(dbClient)
 	slog.Info("db connected and ready")
 }
