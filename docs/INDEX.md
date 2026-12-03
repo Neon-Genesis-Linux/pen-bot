@@ -33,6 +33,7 @@ The output directory is `public/` and is not tracked.
 :caption: Contents
 
 OPERATIONS/DATABASE
+SNIPPETS
 :::
 
 ## Planned documents
