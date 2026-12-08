@@ -10,10 +10,12 @@ import (
 
 	"github.com/disgoorg/disgo"
 	"github.com/disgoorg/disgo/bot"
+	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/gateway"
 	"github.com/disgoorg/disgo/handler"
 	"github.com/disgoorg/snowflake/v2"
 
+	"github.com/Neon-Genesis-Linux/pen-bot/internal/clearurls"
 	"github.com/Neon-Genesis-Linux/pen-bot/internal/db"
 )
 
@@ -34,13 +36,17 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 	} else {
 		slog.Info("syncing commands globally")
 	}
-	slog.Info("configured gateway intents", slog.Int64("intents", int64(requiredIntents)))
+	intents := requiredIntents.Add(gateway.IntentGuildMessages, gateway.IntentMessageContent)
+	slog.Info("configured gateway intents", slog.Int64("intents", int64(intents)))
 
 	client, err := disgo.New(token,
 		bot.WithGatewayConfigOpts(
-			gateway.WithIntents(requiredIntents),
+			gateway.WithIntents(intents),
 		),
 		bot.WithEventListeners(router),
+		bot.WithEventListenerFunc(func(event *events.GuildMessageCreate) {
+			clearurls.HandleMessage(ctx, event)
+		}),
 	)
 	if err != nil {
 		return err
