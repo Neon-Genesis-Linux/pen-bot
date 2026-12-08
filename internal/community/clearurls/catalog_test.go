@@ -1,4 +1,4 @@
-// internal/clearurls/catalog_test.go
+// internal/community/clearurls/catalog_test.go
 
 package clearurls
 

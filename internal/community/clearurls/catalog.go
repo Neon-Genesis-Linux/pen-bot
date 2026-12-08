@@ -1,4 +1,4 @@
-// internal/clearurls/catalog.go
+// internal/community/clearurls/catalog.go
 
 // Package clearurls cleans tracking data from links using the ClearURLs catalog.
 package clearurls

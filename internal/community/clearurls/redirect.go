@@ -1,4 +1,4 @@
-// internal/clearurls/redirect.go
+// internal/community/clearurls/redirect.go
 
 package clearurls
 
