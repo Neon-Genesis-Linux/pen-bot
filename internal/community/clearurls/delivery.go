@@ -1,4 +1,4 @@
-// internal/clearurls/delivery.go
+// internal/community/clearurls/delivery.go
 
 package clearurls
 

@@ -1,4 +1,4 @@
-// internal/clearurls/messages.go
+// internal/community/clearurls/messages.go
 
 package clearurls
 
@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/disgoorg/disgo/events"
+	"github.com/disgoorg/disgo/gateway"
+
+	"github.com/Neon-Genesis-Linux/pen-bot/internal/core"
 )
 
 var (
@@ -17,8 +20,16 @@ var (
 	catalog     catalogCache
 )
 
-// HandleMessage checks human-authored guild messages for links to clean.
-func HandleMessage(ctx context.Context, event *events.GuildMessageCreate) {
+// Register enables ClearURLs for guild messages. Call it before core.Start.
+func Register() {
+	core.RegisterIntents(
+		gateway.IntentGuildMessages,
+		gateway.IntentMessageContent,
+	)
+	core.RegisterEventListener(handleMessage)
+}
+
+func handleMessage(ctx context.Context, event *events.GuildMessageCreate) {
 	message := event.Message
 	if message.Author.Bot || message.WebhookID != nil || !linkPattern.MatchString(message.Content) {
 		return
