@@ -57,6 +57,11 @@ BOT_TOKEN=your_bot_token_here
 
 **Note**: Bot tokens are sensitive information. Manage them securely at the [Discord Developer Portal](https://discord.com/developers/applications).
 
+See [`.env.example`](.env.example) for every setting. Enable **Message Content
+Intent** in the Developer Portal for ClearURLs link cleaning; mention replies do
+not need it. A local `go run` does not load `.env`, so export the variables
+yourself.
+
 ### Deployment
 
 Deploy the pen-fun bot using Docker Compose:

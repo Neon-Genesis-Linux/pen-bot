@@ -15,7 +15,7 @@ untouched.
 - A reply references the original message. If that message is deleted before
   the reply is sent, the bot sends nothing rather than a detached embed.
 - The bot needs **Message Content Intent**, **View Channel**, **Send
-  Messages**, and **Embed Links**.
+  Messages** (or **Send Messages in Threads**), and **Embed Links**.
 - At most four link messages are handled at once. Extra messages during a
   burst may be skipped rather than queued.
 - There are no bot settings to configure.

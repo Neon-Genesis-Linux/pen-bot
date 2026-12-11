@@ -1,4 +1,5 @@
-// Package community provides community-facing slash commands and link cleaning.
+// Package community provides community-facing slash commands, link cleaning
+// and mention responses.
 package community
 
 import "github.com/Neon-Genesis-Linux/pen-bot/internal/community/clearurls"
@@ -12,4 +13,5 @@ func Register() {
 
 	// Gateway listeners and other modules.
 	clearurls.Register()
+	registerMentionGreeting()
 }

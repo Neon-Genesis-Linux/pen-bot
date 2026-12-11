@@ -68,6 +68,12 @@ One root module, `github.com/Neon-Genesis-Linux/pen-bot`, one binary:
   Disgo calls listeners synchronously, so a listener that starts its own
   goroutine is not drained on shutdown. `Start` cancels the run context, waits
   for that worker group, then closes the client and the database.
+- **Mention commands register their first word.** Call
+  `mentionCommands.register("s")` during `Register` so the mention greeting
+  listener leaves those messages alone.
+- Mention replies need `GUILD_MESSAGES` but not `MESSAGE_CONTENT`: Discord
+  includes content for messages that mention the app. Features that read
+  arbitrary message text, such as ClearURLs, still need the privileged intent.
 - **A command takes two calls:** `core.RegisterCommands(...)` for the Discord
   definition, `core.Mux().SlashCommand("/name", h)` for the handler. Subcommands
   nest via `core.Mux().Route("/name", ...)` with `"/sub"` paths — see
