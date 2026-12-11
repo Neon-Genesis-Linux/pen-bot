@@ -1,11 +1,14 @@
 // Package core owns the process-wide state and startup of the bot.
 //
-// It holds the command definitions, handlers and gateway intents that Start
-// reads once at startup. Packages add to that state before Start runs; see
-// RegisterCommands, Mux and RegisterIntents.
+// It holds the command definitions, handlers, gateway intents and listeners
+// that Start reads once at startup. Packages add to that state before Start
+// runs; see RegisterCommands, RegisterIntents, RegisterEventListener and Mux.
 package core
 
 import (
+	"context"
+
+	"github.com/disgoorg/disgo/bot"
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/gateway"
 	"github.com/disgoorg/disgo/handler"
@@ -15,7 +18,15 @@ var (
 	router          = handler.New()
 	commandDefs     []discord.ApplicationCommandCreate
 	requiredIntents gateway.Intents
+	eventListeners  []func(context.Context) bot.EventListener
 )
+
+// RegisterEventListener adds a gateway listener factory. Its context is
+// cancelled when the bot shuts down, and listeners are created in registration
+// order when Start opens the gateway.
+func RegisterEventListener(create func(context.Context) bot.EventListener) {
+	eventListeners = append(eventListeners, create)
+}
 
 // Mux returns the global interaction router used to register command handlers.
 func Mux() *handler.Mux {

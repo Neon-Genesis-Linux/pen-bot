@@ -36,11 +36,21 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 	}
 	slog.Info("configured gateway intents", slog.Int64("intents", int64(requiredIntents)))
 
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Reopen the process-wide group in case Start runs again in this process.
+	backgroundWorkers.reset()
+	router.DefaultContext(func() context.Context { return runCtx })
+	listeners := make([]bot.EventListener, 0, 1+len(eventListeners))
+	listeners = append(listeners, router)
+	for _, create := range eventListeners {
+		listeners = append(listeners, create(runCtx))
+	}
 	client, err := disgo.New(token,
 		bot.WithGatewayConfigOpts(
 			gateway.WithIntents(requiredIntents),
 		),
-		bot.WithEventListeners(router),
+		bot.WithEventListeners(listeners...),
 	)
 	if err != nil {
 		return err
@@ -55,8 +65,6 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 		return err
 	}
 
-	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
-	defer cleanupCancel()
 	cleanupInterval := db.ParseCleanupIntervalEnv("DB_CACHE_CLEANUP_INTERVAL", 15)
 	go func() {
 		defer func() {
@@ -64,7 +72,7 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 				slog.Error("cache cleanup panicked", "recover", r)
 			}
 		}()
-		db.StartCleanup(cleanupCtx, cleanupInterval)
+		db.StartCleanup(runCtx, cleanupInterval)
 	}()
 
 	go func() {
@@ -77,6 +85,13 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 	}()
 
 	defer db.CloseDB()
+
+	// Cancel the run context and drain listeners before the database and the
+	// REST client close. New gateway events see the cancelled context.
+	defer func() {
+		cancel()
+		backgroundWorkers.stopAndWait()
+	}()
 
 	slog.Info("pen bot is now running. Press CTRL-C to exit.")
 	s := make(chan os.Signal, 1)
