@@ -15,6 +15,8 @@ import (
 	"github.com/Neon-Genesis-Linux/pen-bot/internal/core"
 )
 
+// clearURLsWorkers bounds concurrent link handlers; excess messages are
+// skipped.
 const clearURLsWorkers = 4
 
 var (

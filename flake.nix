@@ -10,7 +10,7 @@
       # Vendored dependency-tree hash. Regenerate after changing dependencies:
       # set `vendorHash = lib.fakeHash`, run `nix build`, and take the value the
       # build reports, so a wrong hash fails the build rather than pulling network access.
-      vendorHash = "sha256-zpa8XTHdbJqCJsJYNJK1/ICCCgEvTJ32ecydaf7zEPg=";
+      vendorHash = "sha256-XutbzSuvCi1mm93kAyFc5gnyVqgiyR21F7WYD8Df0r4=";
       nixpkgs = inputs.nixpkgs;
       lib = nixpkgs.lib;
       systems = [
