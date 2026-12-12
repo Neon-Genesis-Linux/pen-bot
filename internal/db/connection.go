@@ -85,6 +85,13 @@ type Config struct {
 // The path is resolved against the working directory, so a relative path
 // keeps referring to the same file for the lifetime of the process.
 func New(cfg Config) (*DB, error) {
+	return NewContext(context.Background(), cfg)
+}
+
+// NewContext opens the database like New, using ctx to bound the initial
+// connection check. A cancelled ctx lets a caller that is shutting down stop
+// waiting for an unreachable database.
+func NewContext(ctx context.Context, cfg Config) (*DB, error) {
 	if cfg.Path == "" {
 		return nil, fmt.Errorf("database path is required")
 	}
@@ -109,10 +116,10 @@ func New(cfg Config) (*DB, error) {
 		db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	if err := db.PingContext(ctx); err != nil {
+	if err := db.PingContext(pingCtx); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -128,6 +135,12 @@ func New(cfg Config) (*DB, error) {
 // environment wins over the instance id, which is how an operator points a
 // single instance at a chosen file.
 func NewFromEnv() (*DB, error) {
+	return NewFromEnvContext(context.Background())
+}
+
+// NewFromEnvContext opens the database described by the environment, using
+// ctx to bound the initial connection check.
+func NewFromEnvContext(ctx context.Context) (*DB, error) {
 	path := os.Getenv("DB_PATH")
 	if path == "" {
 		path = filepath.Join(defaultDir, instanceFileName(getEnv("DB_BOT_INSTANCE_ID", defaultInstanceID)))
@@ -140,7 +153,7 @@ func NewFromEnv() (*DB, error) {
 		ConnMaxLifetime: parseDurationEnv("DB_CONN_MAX_LIFETIME", 30*time.Minute),
 	}
 
-	return New(cfg)
+	return NewContext(ctx, cfg)
 }
 
 // instanceFileName is the database file name for an instance id.

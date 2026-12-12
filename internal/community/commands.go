@@ -5,8 +5,11 @@ import "github.com/Neon-Genesis-Linux/pen-bot/internal/community/clearurls"
 
 // Register enables community commands and other modules before core.Start.
 func Register() {
-	registerXkcdCommands()
+	// Slash commands.
 	registerTldrCommands()
 	registerTimezoneCommands()
+	registerXkcdCommands()
+
+	// Gateway listeners and other modules.
 	clearurls.Register()
 }
