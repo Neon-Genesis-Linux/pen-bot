@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,10 +37,16 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 	}
 	slog.Info("configured gateway intents", slog.Int64("intents", int64(requiredIntents)))
 
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Reopen the process-wide group in case Start runs again in this process.
+	backgroundWorkers.reset()
+	var databaseStartup sync.WaitGroup
+	router.DefaultContext(func() context.Context { return runCtx })
 	listeners := make([]bot.EventListener, 0, len(eventListeners)+1)
 	listeners = append(listeners, router)
 	for _, newListener := range eventListeners {
-		listeners = append(listeners, newListener(ctx))
+		listeners = append(listeners, newListener(runCtx))
 	}
 
 	client, err := disgo.New(token,
@@ -61,8 +68,6 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 		return err
 	}
 
-	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
-	defer cleanupCancel()
 	cleanupInterval := db.ParseCleanupIntervalEnv("DB_CACHE_CLEANUP_INTERVAL", 15)
 	go func() {
 		defer func() {
@@ -70,19 +75,31 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 				slog.Error("cache cleanup panicked", "recover", r)
 			}
 		}()
-		db.StartCleanup(cleanupCtx, cleanupInterval)
+		db.StartCleanup(runCtx, cleanupInterval)
 	}()
 
+	databaseStartup.Add(1)
 	go func() {
+		defer databaseStartup.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("db connect panicked", "recover", r)
 			}
 		}()
-		connectDBWithRetry(ctx)
+		connectDBWithRetry(runCtx)
 	}()
 
 	defer db.CloseDB()
+
+	// Cancel the run context and drain listeners before the REST client
+	// closes. New gateway events see the cancelled context.
+	defer func() {
+		cancel()
+		backgroundWorkers.stopAndWait()
+		// Wait for the opener before clearing the global handle, so startup
+		// cannot publish a handle after CloseDB.
+		databaseStartup.Wait()
+	}()
 
 	slog.Info("pen bot is now running. Press CTRL-C to exit.")
 	s := make(chan os.Signal, 1)
@@ -108,7 +125,7 @@ func connectDBWithRetry(ctx context.Context) {
 	var err error
 
 	for attempt := range 10 {
-		dbClient, err = db.NewFromEnv()
+		dbClient, err = db.NewFromEnvContext(ctx)
 		if err == nil {
 			break
 		}
@@ -125,11 +142,17 @@ func connectDBWithRetry(ctx context.Context) {
 	}
 
 	if err := db.ApplyMigrations(ctx, dbClient); err != nil {
-		slog.Error("db migration failed", "error", err)
+		if ctx.Err() == nil {
+			slog.Error("db migration failed", "error", err)
+		}
 		_ = dbClient.Close()
 		return
 	}
 
+	if ctx.Err() != nil {
+		_ = dbClient.Close()
+		return
+	}
 	db.SetGlobalDB(dbClient)
 	slog.Info("db connected and ready")
 }

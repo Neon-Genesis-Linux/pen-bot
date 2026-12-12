@@ -1,10 +1,9 @@
-// internal/community/clearurls/redirect.go
-
 package clearurls
 
 import (
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -52,9 +51,11 @@ func compileRedirects(explicit []redirectRule, legacy []string) ([]compiledRedir
 	for _, rule := range explicit {
 		if !redirectID.MatchString(rule.ID) || seenIDs[rule.ID] || rule.Match.Regex == "" ||
 			len(rule.Preprocessors) > 16 {
+			slog.Debug("skipping ClearURLs redirect rule", "id", rule.ID)
 			continue
 		}
 		if rule.DefaultScheme != "" && rule.DefaultScheme != "http" && rule.DefaultScheme != "https" {
+			slog.Debug("skipping ClearURLs redirect rule", "id", rule.ID, "default_scheme", rule.DefaultScheme)
 			continue
 		}
 
@@ -63,7 +64,12 @@ func compileRedirects(explicit []redirectRule, legacy []string) ([]compiledRedir
 			pattern = "(?i)" + pattern
 		}
 		regex, err := regexp.Compile(pattern)
-		if err != nil || !validTransforms(rule.Preprocessors, regex.NumSubexp()) {
+		if err != nil {
+			slog.Debug("skipping ClearURLs redirect rule", "id", rule.ID, "error", err)
+			continue
+		}
+		if !validTransforms(rule.Preprocessors, regex.NumSubexp()) {
+			slog.Debug("skipping ClearURLs redirect rule", "id", rule.ID, "reason", "unsupported preprocessor")
 			continue
 		}
 
@@ -84,7 +90,7 @@ func compileRedirects(explicit []redirectRule, legacy []string) ([]compiledRedir
 func validTransforms(transforms []captureTransform, groups int) bool {
 	for _, transform := range transforms {
 		switch transform.Type {
-		case "urlDecode", "formDecode", "base64Decode", "base64UrlDecode", "urlEncode":
+		case "urlDecode", "formDecode", "base64Decode", "base64UrlDecode", "urlEncode", "base64Encode":
 		default:
 			return false
 		}
@@ -196,6 +202,8 @@ func transformCapture(operation, capture string) (string, error) {
 			"%29", ")",
 			"%2A", "*",
 		).Replace(escaped), nil
+	case "base64Encode":
+		return base64.StdEncoding.EncodeToString([]byte(capture)), nil
 	default:
 		return "", strconv.ErrSyntax
 	}

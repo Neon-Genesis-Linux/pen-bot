@@ -1,9 +1,8 @@
-// internal/community/clearurls/catalog.go
-
 // Package clearurls cleans tracking data from links using the ClearURLs catalog.
 package clearurls
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,32 +20,57 @@ import (
 	"unicode/utf8"
 )
 
-const catalogURL = "https://rules2.clearurls.xyz/data.minify.json"
+const (
+	catalogURL      = "https://rules2.clearurls.xyz/data.minify.json"
+	catalogRefresh  = 24 * time.Hour
+	catalogRetry    = 5 * time.Minute
+	maxCatalogBytes = 2 << 20
+)
+
+var catalogHTTPClient = &http.Client{Timeout: 5 * time.Second}
 
 type catalogCache struct {
 	mu          sync.Mutex
 	providers   []provider
 	nextRefresh time.Time
+	now         func() time.Time
+	fetch       func(context.Context) ([]provider, error)
 }
 
 func (cache *catalogCache) get(ctx context.Context) []provider {
+	// The lock is held across the fetch on purpose: concurrent messages share
+	// one request instead of stampeding the catalog endpoint. fetchCatalog
+	// bounds the request, so waiters are delayed by at most five seconds.
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 
-	if time.Now().Before(cache.nextRefresh) {
+	if cache.currentTime().Before(cache.nextRefresh) {
 		return cache.providers
 	}
 
-	providers, err := fetchCatalog(ctx)
+	fetch := fetchCatalog
+	if cache.fetch != nil {
+		fetch = cache.fetch
+	}
+	providers, err := fetch(ctx)
 	if err != nil {
-		slog.Warn("could not refresh ClearURLs rules", "error", err)
-		cache.nextRefresh = time.Now().Add(5 * time.Minute)
+		if ctx.Err() == nil {
+			slog.Warn("could not refresh ClearURLs rules", "error", err)
+			cache.nextRefresh = cache.currentTime().Add(catalogRetry)
+		}
 		return cache.providers
 	}
 
 	cache.providers = providers
-	cache.nextRefresh = time.Now().Add(24 * time.Hour)
+	cache.nextRefresh = cache.currentTime().Add(catalogRefresh)
 	return cache.providers
+}
+
+func (cache *catalogCache) currentTime() time.Time {
+	if cache.now != nil {
+		return cache.now()
+	}
+	return time.Now()
 }
 
 func fetchCatalog(ctx context.Context) ([]provider, error) {
@@ -58,7 +82,7 @@ func fetchCatalog(ctx context.Context) ([]provider, error) {
 		return nil, err
 	}
 
-	response, err := http.DefaultClient.Do(request)
+	response, err := catalogHTTPClient.Do(request)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +92,6 @@ func fetchCatalog(ctx context.Context) ([]provider, error) {
 		return nil, fmt.Errorf("ClearURLs catalog returned HTTP %d", response.StatusCode)
 	}
 
-	const maxCatalogBytes = 2 << 20
 	return readCatalog(io.LimitReader(response.Body, maxCatalogBytes))
 }
 
@@ -103,7 +126,7 @@ func readCatalog(reader io.Reader) ([]provider, error) {
 	}
 
 	// Preserve catalog order when multiple providers match the same URL.
-	decoder := json.NewDecoder(strings.NewReader(string(catalog.Providers)))
+	decoder := json.NewDecoder(bytes.NewReader(catalog.Providers))
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, err
@@ -133,10 +156,12 @@ func readCatalog(reader io.Reader) ([]provider, error) {
 		explicit := make([]redirectRule, 0, len(rules.RedirectRules))
 		for _, rawRule := range rules.RedirectRules {
 			var rule redirectRule
-			decoder := json.NewDecoder(strings.NewReader(string(rawRule)))
+			decoder := json.NewDecoder(bytes.NewReader(rawRule))
 			decoder.DisallowUnknownFields()
 			if err := decoder.Decode(&rule); err == nil {
 				explicit = append(explicit, rule)
+			} else {
+				slog.Debug("skipping ClearURLs redirect rule", "provider", name, "error", err)
 			}
 		}
 		redirectRules, redirections := compileRedirects(explicit, rules.Redirections)
@@ -206,12 +231,18 @@ func cleanURL(providers []provider, original string) string {
 }
 
 func cleanPass(providers []provider, link string) (string, bool) {
+	// Providers run in catalog order and each sees the URL as changed by the
+	// providers before it. The ClearURLs extension re-requests the URL after
+	// the first change; this one-pass accumulation is the bot's equivalent,
+	// so an exception is checked against the current form of the URL.
 	current := link
 	for _, rules := range providers {
 		if !rules.pattern.MatchString(current) || matches(rules.exceptions, current) {
 			continue
 		}
 		if rules.complete {
+			// ClearURLs blocks these URLs outright. A bot cannot block a
+			// message, so leave the link exactly as the author wrote it.
 			return link, false
 		}
 		if target := explicitTarget(rules.redirectRules, current); target != "" {
@@ -255,6 +286,8 @@ func redirectTarget(rules []*regexp.Regexp, link string) string {
 	return ""
 }
 
+// validURL accepts only absolute HTTP(S) URLs without userinfo. Rejecting
+// userinfo keeps a redirect target from disguising its host behind credentials.
 func validURL(link string) bool {
 	if strings.ContainsAny(link, "<>") || strings.ContainsFunc(link, func(char rune) bool {
 		return unicode.IsSpace(char) || unicode.IsControl(char)
