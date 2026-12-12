@@ -64,6 +64,10 @@ One root module, `github.com/Neon-Genesis-Linux/pen-bot`, one binary:
   `cmd/pen-fun/main.go`). Both append to package vars in
   `internal/core/handler.go` that `Start` reads when syncing commands and opening
   the gateway, so registering afterwards silently syncs nothing.
+- **Listener work that outlives dispatch goes through `core.RunBackground`.**
+  Disgo calls listeners synchronously, so a listener that starts its own
+  goroutine is not drained on shutdown. `Start` cancels the run context, waits
+  for that worker group, then closes the client and the database.
 - **A command takes two calls:** `core.RegisterCommands(...)` for the Discord
   definition, `core.Mux().SlashCommand("/name", h)` for the handler. Subcommands
   nest via `core.Mux().Route("/name", ...)` with `"/sub"` paths — see
@@ -134,6 +138,9 @@ One root module, `github.com/Neon-Genesis-Linux/pen-bot`, one binary:
   its signal wait (`internal/core/start.go`), and stays nil forever if the
   database cannot be opened — the bot runs happily without a database. Callers
   must tolerate nil rather than assume a live handle.
+- Database startup takes the run context: `Start` calls `db.NewFromEnvContext`,
+  so shutdown can cancel a blocked open. `New` and `NewFromEnv` keep the
+  background context for other callers.
 - SQLite has one writer. The DSN sets `journal_mode(WAL)`, a `busy_timeout` and
   `_txlock=immediate`, and the pool is small. Do not raise the pool size to
   raise write throughput: writes are serialised regardless.

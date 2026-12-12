@@ -1,9 +1,20 @@
 package db
 
 import (
+	"context"
+	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestNewContextHonorsCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := NewContext(ctx, Config{Path: filepath.Join(t.TempDir(), "pen-bot.db")}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
+	}
+}
 
 func TestGetEnv(t *testing.T) {
 	t.Setenv("TEST_GETENV_KEY", "val")

@@ -32,6 +32,7 @@ The output directory is `public/` and is not tracked.
 :maxdepth: 2
 :caption: Contents
 
+CLEARURLS
 OPERATIONS/DATABASE
 :::
 

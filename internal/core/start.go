@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,10 +37,16 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 	}
 	slog.Info("configured gateway intents", slog.Int64("intents", int64(requiredIntents)))
 
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Reopen the process-wide group in case Start runs again in this process.
+	backgroundWorkers.reset()
+	var databaseStartup sync.WaitGroup
+	router.DefaultContext(func() context.Context { return runCtx })
 	listeners := make([]bot.EventListener, 0, len(eventListeners)+1)
 	listeners = append(listeners, router)
 	for _, newListener := range eventListeners {
-		listeners = append(listeners, newListener(ctx))
+		listeners = append(listeners, newListener(runCtx))
 	}
 
 	client, err := disgo.New(token,
@@ -51,7 +58,21 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 	if err != nil {
 		return err
 	}
-	defer client.Close(ctx)
+	defer func() {
+		// Stop new work, then let listeners that are already running finish
+		// before closing the REST client they reply through.
+		cancel()
+		backgroundWorkers.stopAndWait()
+
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer closeCancel()
+		client.Close(closeCtx)
+
+		// Wait for the opener before clearing the global handle, so startup
+		// cannot publish a handle after CloseDB. The database is closed last.
+		databaseStartup.Wait()
+		db.CloseDB()
+	}()
 
 	if err = handler.SyncCommands(client, commandDefs, guildIDs); err != nil {
 		return err
@@ -61,8 +82,6 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 		return err
 	}
 
-	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
-	defer cleanupCancel()
 	cleanupInterval := db.ParseCleanupIntervalEnv("DB_CACHE_CLEANUP_INTERVAL", 15)
 	go func() {
 		defer func() {
@@ -70,23 +89,24 @@ func Start(ctx context.Context, token string, guildIDs []snowflake.ID) error {
 				slog.Error("cache cleanup panicked", "recover", r)
 			}
 		}()
-		db.StartCleanup(cleanupCtx, cleanupInterval)
+		db.StartCleanup(runCtx, cleanupInterval)
 	}()
 
+	databaseStartup.Add(1)
 	go func() {
+		defer databaseStartup.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("db connect panicked", "recover", r)
 			}
 		}()
-		connectDBWithRetry(ctx)
+		connectDBWithRetry(runCtx)
 	}()
-
-	defer db.CloseDB()
 
 	slog.Info("pen bot is now running. Press CTRL-C to exit.")
 	s := make(chan os.Signal, 1)
 	signal.Notify(s, syscall.SIGINT, syscall.SIGTERM, os.Interrupt)
+	defer signal.Stop(s)
 
 	select {
 	case <-ctx.Done():
@@ -108,11 +128,17 @@ func connectDBWithRetry(ctx context.Context) {
 	var err error
 
 	for attempt := range 10 {
-		dbClient, err = db.NewFromEnv()
+		dbClient, err = db.NewFromEnvContext(ctx)
 		if err == nil {
 			break
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		slog.Warn("db connection attempt failed", "attempt", attempt+1, "error", err)
+		if attempt == 9 {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -125,11 +151,17 @@ func connectDBWithRetry(ctx context.Context) {
 	}
 
 	if err := db.ApplyMigrations(ctx, dbClient); err != nil {
-		slog.Error("db migration failed", "error", err)
+		if ctx.Err() == nil {
+			slog.Error("db migration failed", "error", err)
+		}
 		_ = dbClient.Close()
 		return
 	}
 
+	if ctx.Err() != nil {
+		_ = dbClient.Close()
+		return
+	}
 	db.SetGlobalDB(dbClient)
 	slog.Info("db connected and ready")
 }
