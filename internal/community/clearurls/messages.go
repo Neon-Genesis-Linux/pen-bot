@@ -1,5 +1,3 @@
-// internal/community/clearurls/messages.go
-
 package clearurls
 
 import (
@@ -9,67 +7,89 @@ import (
 	"strings"
 	"time"
 
+	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/gateway"
 
 	"github.com/Neon-Genesis-Linux/pen-bot/internal/core"
 )
 
+const clearURLsWorkers = 4
+
 var (
 	linkPattern = regexp.MustCompile("(?i)https?://[^\\s<>\x60|\"\\p{Z}]+")
 	catalog     catalogCache
 )
 
-// Register enables ClearURLs for guild messages. Call it before core.Start.
+// Register wires ClearURLs into the process-wide command and listener
+// registry. Call it before core.Start.
 func Register() {
 	core.RegisterIntents(
 		gateway.IntentGuildMessages,
 		gateway.IntentMessageContent,
 	)
-	core.RegisterEventListener(handleMessage)
+	core.RegisterEventListener(newMessageHandler(&catalog))
 }
 
-func handleMessage(ctx context.Context, event *events.GuildMessageCreate) {
-	message := event.Message
-	if message.Author.Bot || message.WebhookID != nil || !linkPattern.MatchString(message.Content) {
+func newMessageHandler(cache *catalogCache) func(context.Context, *events.GuildMessageCreate) {
+	slots := make(chan struct{}, clearURLsWorkers)
+	return func(ctx context.Context, event *events.GuildMessageCreate) {
+		handleMessage(ctx, event, slots, cache)
+	}
+}
+
+func handleMessage(ctx context.Context, event *events.GuildMessageCreate, slots chan struct{}, cache *catalogCache) {
+	if ctx.Err() != nil || !isLinkMessage(event.Message) {
+		return
+	}
+	// Disgo calls listeners synchronously. Bound the work without holding up
+	// other events while the catalog or Discord REST is busy.
+	select {
+	case slots <- struct{}{}:
+		if !core.RunBackground(func() {
+			defer func() { <-slots }()
+			processMessage(ctx, event, cache)
+		}) {
+			<-slots
+		}
+	default:
+		slog.Debug("cleaned URL reply skipped: all handlers busy")
+	}
+}
+
+func isLinkMessage(message discord.Message) bool {
+	return !message.Author.Bot && message.WebhookID == nil && linkPattern.MatchString(message.Content)
+}
+
+func processMessage(ctx context.Context, event *events.GuildMessageCreate, cache *catalogCache) {
+	providers := cache.get(ctx)
+	if len(providers) == 0 || ctx.Err() != nil {
 		return
 	}
 
-	// The gateway dispatches listeners synchronously.
-	go processMessage(ctx, event)
-}
-
-func processMessage(ctx context.Context, event *events.GuildMessageCreate) {
-	providers := catalog.get(ctx)
-	if len(providers) == 0 {
-		return
-	}
-
-	content, links := cleanMessage(providers, event.Message.Content)
+	links := cleanedLinks(providers, event.Message.Content)
 	if len(links) == 0 {
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := sendCleanedMessage(ctx, event, content, links); err != nil {
+	if err := sendCleanedMessage(ctx, event, links); err != nil {
 		slog.Warn("could not deliver cleaned URLs", "channel_id", event.ChannelID, "message_id", event.MessageID, "error", err)
 	}
 }
 
-func cleanMessage(providers []provider, content string) (string, []string) {
+// cleanedLinks returns the changed links in content, in the order they appear.
+func cleanedLinks(providers []provider, content string) []string {
 	var links []string
-	cleaned := linkPattern.ReplaceAllStringFunc(content, func(match string) string {
+	for _, match := range linkPattern.FindAllString(content, -1) {
 		link := trimLink(match)
 		replacement := cleanURL(providers, link)
-		if replacement == link {
-			return match
+		if replacement != link {
+			links = append(links, replacement)
 		}
-
-		links = append(links, replacement)
-		return replacement + strings.TrimPrefix(match, link)
-	})
-	return cleaned, links
+	}
+	return links
 }
 
 func trimLink(link string) string {

@@ -1,10 +1,12 @@
-// internal/community/clearurls/catalog_test.go
-
 package clearurls
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const exampleCatalog = `{
@@ -34,6 +36,12 @@ const exampleCatalog = `{
 					],
 					"replacePattern": "§1§/search?q=§2§",
 					"defaultScheme": "https"
+				},
+				{
+					"id": "redirect-encode",
+					"match": {"regex": "[?&]raw=([^&]+)"},
+					"preprocessors": [{"type": "base64Encode", "inputs": [1]}],
+					"replacePattern": "https://docs.example/?data=§1§"
 				}
 			]
 		},
@@ -81,6 +89,11 @@ func TestCleanURL(t *testing.T) {
 			want: "https://shop.example/search?q=tea%20biscuits%2Bmore",
 		},
 		{
+			name: "explicit redirect base64 encodes a capture",
+			link: "https://redirect.example/?raw=hello",
+			want: "https://docs.example/?data=aGVsbG8=",
+		},
+		{
 			name: "reject non HTTP redirect",
 			link: "https://redirect.example/?target=javascript%3Aalert(1)",
 			want: "https://redirect.example/?target=javascript%3Aalert(1)",
@@ -106,19 +119,104 @@ func TestCleanURL(t *testing.T) {
 	}
 }
 
-func TestCleanMessagePreservesLinkFormatting(t *testing.T) {
+func TestCleanedLinksPreservesLinkFormatting(t *testing.T) {
 	providers, err := readCatalog(strings.NewReader(exampleCatalog))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	input := "See [item](https://shop.example/(item)?campaign=1), then <https://example.org/?utm_source=test>."
-	want := "See [item](https://shop.example/(item)), then <https://example.org/>."
-	content, links := cleanMessage(providers, input)
-	if content != want {
-		t.Errorf("cleaned message = %q, want %q", content, want)
+	want := []string{"https://shop.example/(item)", "https://example.org/"}
+	if links := cleanedLinks(providers, input); !slices.Equal(links, want) {
+		t.Errorf("cleaned links = %q, want %q", links, want)
 	}
-	if len(links) != 2 || links[0] != "https://shop.example/(item)" || links[1] != "https://example.org/" {
-		t.Errorf("unexpected links: %q", links)
+}
+
+func TestValidURL(t *testing.T) {
+	for _, tc := range []struct {
+		link string
+		want bool
+	}{
+		{link: "https://example.com/path?q=1", want: true},
+		{link: "http://example.com", want: true},
+		{link: "https://user:pass@example.com/", want: false},
+		{link: "javascript:alert(1)", want: false},
+		{link: "https://exa mple.com/", want: false},
+		{link: "https://example.com/\n", want: false},
+	} {
+		if got := validURL(tc.link); got != tc.want {
+			t.Errorf("validURL(%q) = %v, want %v", tc.link, got, tc.want)
+		}
+	}
+}
+
+func TestCompleteProviderLeavesLinkUntouched(t *testing.T) {
+	providers, err := readCatalog(strings.NewReader(`{"providers":{
+		"ads":{"urlPattern":"^https://ads[.]example/","completeProvider":true,"rules":["utm"]}
+	}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "https://ads.example/?utm_source=x"
+	if got := cleanURL(providers, link); got != link {
+		t.Fatalf("cleanURL(%q) = %q, want the original", link, got)
+	}
+}
+
+func TestCleanURLStopsRedirectCycle(t *testing.T) {
+	providers, err := readCatalog(strings.NewReader(`{"providers":{
+		"loop":{"urlPattern":"^https://loop[.]example/","redirections":["^(https://loop[.]example/)$"]}
+	}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := "https://loop.example/"
+	if got := cleanURL(providers, link); got != link {
+		t.Fatalf("cleanURL(%q) = %q, want the original", link, got)
+	}
+}
+
+func TestCatalogCacheRefreshAndRetry(t *testing.T) {
+	now := time.Unix(1000, 0)
+	fetches := 0
+	cache := &catalogCache{
+		now: func() time.Time { return now },
+		fetch: func(context.Context) ([]provider, error) {
+			fetches++
+			return []provider{{}}, nil
+		},
+	}
+
+	if got := cache.get(t.Context()); len(got) != 1 || fetches != 1 {
+		t.Fatalf("first get = %d providers, %d fetches", len(got), fetches)
+	}
+	cache.get(t.Context())
+	if fetches != 1 {
+		t.Fatalf("cached get fetched %d times", fetches)
+	}
+
+	now = now.Add(catalogRefresh)
+	cache.get(t.Context())
+	if fetches != 2 {
+		t.Fatalf("expired get fetched %d times", fetches)
+	}
+
+	cache.fetch = func(context.Context) ([]provider, error) {
+		fetches++
+		return nil, errors.New("catalog offline")
+	}
+	now = now.Add(catalogRefresh)
+	if got := cache.get(t.Context()); len(got) != 1 || fetches != 3 {
+		t.Fatalf("failed refresh = %d providers, %d fetches", len(got), fetches)
+	}
+	now = now.Add(catalogRetry - time.Second)
+	cache.get(t.Context())
+	if fetches != 3 {
+		t.Fatalf("retry backoff fetched %d times", fetches)
+	}
+	now = now.Add(time.Second)
+	cache.get(t.Context())
+	if fetches != 4 {
+		t.Fatalf("retry after backoff fetched %d times", fetches)
 	}
 }
