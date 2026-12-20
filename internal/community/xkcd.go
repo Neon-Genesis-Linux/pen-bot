@@ -171,6 +171,6 @@ func sendXkcd(e *handler.CommandEvent, metadata xkcdMetadata) error {
 		WithColor(0x96A8C8)
 	_, err := e.UpdateInteractionResponse(discord.MessageUpdate{
 		Embeds: &[]discord.Embed{embed},
-	})
+	}.AddActionRow(discord.NewLinkButton("Explain", fmt.Sprintf("https://www.explainxkcd.com/wiki/index.php/%d", metadata.Num))))
 	return err
 }
