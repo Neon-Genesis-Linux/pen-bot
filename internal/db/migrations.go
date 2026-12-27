@@ -2,17 +2,17 @@ package db
 
 import (
 	"context"
-	"database/sql"
 	"embed"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"time"
 )
 
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
+
+const migrationApplied = `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = $1)`
 
 // ApplyMigrations brings the database schema up to date.
 //
@@ -32,21 +32,15 @@ func ApplyMigrations(ctx context.Context, db *DB) error {
 		return err
 	}
 
-	var names []string
+	// embed.FS.ReadDir returns entries in file name order.
 	for _, entry := range entries {
-		if entry.IsDir() {
+		name := entry.Name()
+		if entry.IsDir() || strings.HasPrefix(name, ".") {
 			continue
 		}
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
-
-	for _, name := range names {
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		applied, err := migrationApplied(ctx, db, name)
-		if err != nil {
+		// Skip completed migrations without taking the write lock.
+		var applied bool
+		if err := db.QueryRowContext(ctx, migrationApplied, name).Scan(&applied); err != nil {
 			return err
 		}
 		if applied {
@@ -86,6 +80,16 @@ func applyMigration(ctx context.Context, db *DB, name, sqlText string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Another instance may have committed while we waited for the
+	// IMMEDIATE transaction to acquire SQLite's write lock.
+	var applied bool
+	if err := tx.QueryRowContext(ctx, migrationApplied, name).Scan(&applied); err != nil {
+		return err
+	}
+	if applied {
+		return nil
+	}
+
 	if _, err := tx.ExecContext(ctx, sqlText); err != nil {
 		slog.Warn("migration failed", "migration", name, "error", err)
 		return fmt.Errorf("migration %s failed: %w", name, err)
@@ -120,16 +124,4 @@ func ensureSchemaMigrations(ctx context.Context, db *DB) error {
 	}
 
 	return tx.Commit()
-}
-
-func migrationApplied(ctx context.Context, db *DB, version string) (bool, error) {
-	var existing string
-	err := db.QueryRowContext(ctx, `SELECT version FROM schema_migrations WHERE version = $1`, version).Scan(&existing)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
 }

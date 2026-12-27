@@ -76,8 +76,13 @@ transaction, and its name is recorded in `schema_migrations` so it is not
 applied twice. A command used before the database is ready sees `nil` from
 `db.GlobalDB()`; callers handle that rather than assuming a live handle.
 
-A migration must be plain DDL. The file is handed to the database as one
-statement, so a semicolon inside a string literal is safe.
+When instances share a file, SQLite serialises their writes. Each instance
+checks the migration version again after acquiring the write lock with
+`BEGIN IMMEDIATE`. If the migration fails, SQLite rolls back both the schema
+changes and the version record. The next start can retry the same file.
+
+A migration must be plain DDL. The driver receives the whole file in one
+call, so a semicolon inside a string literal is safe.
 
 The name of the file is what records it as applied. Editing a file that a
 database has already run changes nothing for that database: it keeps the
