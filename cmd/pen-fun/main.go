@@ -30,5 +30,6 @@ func main() {
 
 	if err := core.Start(context.Background(), os.Getenv("BOT_TOKEN"), guildIDs); err != nil {
 		slog.Error("failed to start pen-fun bot", slog.Any("error", err))
+		os.Exit(1)
 	}
 }
