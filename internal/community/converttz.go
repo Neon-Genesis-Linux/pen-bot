@@ -3,6 +3,8 @@ package community
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/disgoorg/disgo/discord"
@@ -46,16 +48,18 @@ func registerTimezoneCommands() {
 	h.SlashCommand("/"+convertTzCommand, handleConvertTzCommand)
 }
 
+const shortTime = "15:04"
+
+var timeOnlyLayouts = []string{time.TimeOnly, shortTime}
+
 // convertTimeLayouts are the input formats accepted by /converttz. The order
 // matters: the first layout that parses the value also formats the result.
-var convertTimeLayouts = []string{
+var convertTimeLayouts = slices.Concat([]string{
 	time.RFC3339,
-	"2006-01-02 15:04:05",
-	"2006-01-02 15:04",
-	"2006-01-02",
-	"15:04:05",
-	"15:04",
-}
+	time.DateTime,
+	time.DateOnly + " " + shortTime,
+	time.DateOnly,
+}, timeOnlyLayouts)
 
 // errUnrecognizedTime means no accepted layout parsed the supplied value.
 var errUnrecognizedTime = errors.New("unrecognized time format")
@@ -72,7 +76,8 @@ func parseConvertTime(value string, fromLoc *time.Location, now time.Time) (time
 		if err != nil {
 			continue
 		}
-		if parsed.Year() == 0 {
+		if isTimeOnlyLayout(layout) {
+			now = now.In(fromLoc)
 			parsed = time.Date(
 				now.Year(),
 				now.Month(),
@@ -87,6 +92,28 @@ func parseConvertTime(value string, fromLoc *time.Location, now time.Time) (time
 		return parsed, layout, nil
 	}
 	return time.Time{}, "", errUnrecognizedTime
+}
+
+// loadTimezone rejects empty names, which time.LoadLocation treats as UTC.
+func loadTimezone(name string) (*time.Location, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("timezone must not be empty")
+	}
+	return time.LoadLocation(name)
+}
+
+// Include the destination date when a time-only conversion crosses midnight.
+func formatConverted(parsed time.Time, layout string, to *time.Location) string {
+	converted := parsed.In(to)
+	if isTimeOnlyLayout(layout) && (converted.Year() != parsed.Year() || converted.YearDay() != parsed.YearDay()) {
+		return converted.Format(time.DateOnly + " " + layout)
+	}
+	return converted.Format(layout)
+}
+
+func isTimeOnlyLayout(layout string) bool {
+	return slices.Contains(timeOnlyLayouts, layout)
 }
 
 func handleConvertTzCommand(interaction discord.SlashCommandInteractionData, e *handler.CommandEvent) error {
@@ -106,12 +133,12 @@ func handleConvertTzCommand(interaction discord.SlashCommandInteractionData, e *
 
 	toTz, toTzPresent := interaction.OptString(toTimezoneArgName)
 
-	fromLoc, err := time.LoadLocation(fromTz)
+	fromLoc, err := loadTimezone(fromTz)
 	if err != nil {
 		return core.EditError(e, "Invalid `"+fromTimezoneArgName+"`: "+err.Error())
 	}
 
-	parsedTime, layout, err := parseConvertTime(timeStamp, fromLoc, time.Now().In(fromLoc))
+	parsedTime, layout, err := parseConvertTime(timeStamp, fromLoc, time.Now())
 	if err != nil {
 		return core.EditError(e, "Time is in an unrecognized format!")
 	}
@@ -128,12 +155,12 @@ func handleConvertTzCommand(interaction discord.SlashCommandInteractionData, e *
 		return err
 	}
 
-	toLoc, err := time.LoadLocation(toTz)
+	toLoc, err := loadTimezone(toTz)
 	if err != nil {
 		return core.EditError(e, "Invalid `"+toTimezoneArgName+"`: "+err.Error())
 	}
 
-	result := parsedTime.In(toLoc).Format(layout)
+	result := formatConverted(parsedTime, layout, toLoc)
 	_, err = e.UpdateInteractionResponse(
 		discord.MessageUpdate{
 			Content: &result,

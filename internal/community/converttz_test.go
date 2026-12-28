@@ -63,6 +63,40 @@ func TestParseConvertTimeWithDateIsUnchanged(t *testing.T) {
 	}
 }
 
+func TestLoadTimezone(t *testing.T) {
+	for _, name := range []string{"", "   ", "Invalid/Zone"} {
+		if _, err := loadTimezone(name); err == nil {
+			t.Errorf("loadTimezone(%q) = nil error, want an error", name)
+		}
+	}
+	if got, err := loadTimezone(" UTC "); err != nil || got != time.UTC {
+		t.Errorf("loadTimezone(UTC) = %v, %v", got, err)
+	}
+}
+
+func TestFormatConvertedKeepsDateAcrossMidnight(t *testing.T) {
+	now := time.Date(2026, time.December, 31, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		value  string
+		offset int
+		want   string
+	}{
+		{"23:30", 9, "2027-01-01 08:30"},
+		{"00:30:45", -1, "2026-12-30 23:30:45"},
+		{"12:00", 9, "21:00"},
+		{"0000-01-02", 0, "0000-01-02"},
+		{"2026-02-28T23:00:00Z", 2, "2026-03-01T01:00:00+02:00"},
+	} {
+		parsed, layout, err := parseConvertTime(tc.value, time.UTC, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := formatConverted(parsed, layout, time.FixedZone("to", tc.offset*3600)); got != tc.want {
+			t.Errorf("%s converted to %q, want %q", tc.value, got, tc.want)
+		}
+	}
+}
+
 func TestParseConvertTimeRejectsUnknownFormat(t *testing.T) {
 	loc, err := time.LoadLocation("UTC")
 	if err != nil {
