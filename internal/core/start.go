@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -133,6 +134,10 @@ func connectDBWithRetry(ctx context.Context) {
 			break
 		}
 		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, db.ErrInvalidInstanceID) {
+			slog.Error("database disabled", "error", err)
 			return
 		}
 		slog.Warn("db connection attempt failed", "attempt", attempt+1, "error", err)
