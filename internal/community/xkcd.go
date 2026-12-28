@@ -75,17 +75,23 @@ func registerXkcdCommands() {
 	})
 }
 
+// An empty comic number selects the latest comic.
+func xkcdInfoURL(comic string) string {
+	if comic == "" {
+		return "https://xkcd.com/info.0.json"
+	}
+	return "https://xkcd.com/" + comic + "/info.0.json"
+}
+
 func getXkcdMetadata(numStr string) (xkcdMetadata, error) {
-	var query string
 	if numStr != "" {
 		if _, err := strconv.Atoi(numStr); err != nil {
 			return xkcdMetadata{}, fmt.Errorf("invalid comic number: %q", numStr)
 		}
-		query = numStr
 	}
 
 	var metadata xkcdMetadata
-	resp, err := xkcdClient.R().SetResult(&metadata).Get(fmt.Sprintf("https://xkcd.com/%s/info.0.json", query))
+	resp, err := xkcdClient.R().SetResult(&metadata).Get(xkcdInfoURL(numStr))
 	if err != nil {
 		slog.Error("XKCD: Connection error", slog.Any("error", err))
 		return xkcdMetadata{}, err
