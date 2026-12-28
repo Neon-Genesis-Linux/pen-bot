@@ -104,15 +104,14 @@ func handleSelfTimeoutCommandConfirm(_ discord.ButtonInteractionData, e *handler
 			slog.Any("error", err),
 		)
 
-		desc := "The bot was unable to timeout. Please try again later."
+		desc := "I couldn't time you out. Please try again later."
 
-		// A 403 means Discord refused: the bot lacks Moderate Members, or its highest
-		// role sits below the member's. Match on the status, not the body — the error code
-		// here is 50013 ("Missing Permissions"), which Discord may omit entirely, and
-		// 50013 is client-defined so its meaning is not stable across endpoints.
+		// Discord can omit the error body, and a 403 alone doesn't identify
+		// which permission or role restriction prevented the timeout.
 		var restErr *rest.Error
 		if errors.As(err, &restErr) && restErr.Response != nil && restErr.Response.StatusCode == http.StatusForbidden {
-			desc = "The bot was unable to timeout.\nIt needs the *Time out members* permission and a role above yours."
+			desc = "I couldn't time you out. Check that I have permission to moderate members and that my highest role is above yours. " +
+				"Discord won't time out administrators or the server owner."
 		}
 
 		return core.EditError(e, desc)
@@ -157,9 +156,7 @@ func handleSelfTimeoutCommand(interaction discord.SlashCommandInteractionData, e
 	effective := duration.String()
 
 	embed := selfTimeoutCommandEmbed("Confirm timeout", fmt.Sprintf(
-		"You are about to time yourself out, **this action is irreversible**, "+
-			"there is *no provision* for this to be undone by moderation!"+
-			"\nConfirm **%s** timeout?",
+		"Time yourself out for **%s**?\nI can't remove the timeout early. A moderator with the required permissions can remove it.",
 		core.FormatDuration(duration)))
 
 	buttons := [2]discord.ButtonComponent{
