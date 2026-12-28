@@ -6,11 +6,30 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
 	"github.com/disgoorg/snowflake/v2"
 )
+
+// EmbedDescriptionLimit is the maximum length of a Discord embed description
+// in UTF-16 code units.
+const EmbedDescriptionLimit = 4096
+
+// UTF16Prefix returns the longest whole-rune prefix of text that fits in
+// limit UTF-16 code units and the number of units it uses.
+func UTF16Prefix(text string, limit int) (string, int) {
+	units := 0
+	for i, r := range text {
+		n := utf16.RuneLen(r)
+		if units+n > limit {
+			return text[:i], units
+		}
+		units += n
+	}
+	return text, units
+}
 
 // IsGuild reports whether the interaction that produced e originated in a
 // guild. GuildID is nil for direct messages, where guild-scoped commands and

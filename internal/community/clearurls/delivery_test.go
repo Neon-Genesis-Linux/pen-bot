@@ -54,6 +54,24 @@ func TestSendCleanedMessageSuppressesMentions(t *testing.T) {
 	}
 }
 
+func TestSendCleanedMessageKeepsWholeLinks(t *testing.T) {
+	api := &deliveryREST{}
+	event := deliveryEvent(&bot.Client{Rest: api})
+	long := exampleLink + strings.Repeat("🐟", 2048)
+	if err := sendCleanedMessage(t.Context(), event, []string{long}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.message.Embeds) != 0 {
+		t.Fatal("sent an oversized first link")
+	}
+	if err := sendCleanedMessage(t.Context(), event, []string{exampleLink, long}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.message.Embeds) != 1 || api.message.Embeds[0].Description != "<"+exampleLink+">\n…" {
+		t.Fatal("expected only the complete first link and a truncation marker")
+	}
+}
+
 func TestSendCleanedMessageCapsDescription(t *testing.T) {
 	api := &deliveryREST{}
 	links := make([]string, 100)
