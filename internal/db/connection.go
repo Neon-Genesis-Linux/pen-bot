@@ -3,13 +3,13 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +26,9 @@ const defaultDir = "data"
 
 // defaultInstanceID is the fallback for DB_BOT_INSTANCE_ID when it is unset.
 const defaultInstanceID = "default"
+
+// ErrInvalidInstanceID indicates a configuration error that retrying cannot fix.
+var ErrInvalidInstanceID = errors.New("DB_BOT_INSTANCE_ID must contain at most 236 ASCII letters, digits, hyphens or underscores; set DB_PATH to use an existing database")
 
 // sqliteParams are the connection parameters that shape how SQLite behaves.
 //
@@ -143,7 +146,11 @@ func NewFromEnv() (*DB, error) {
 func NewFromEnvContext(ctx context.Context) (*DB, error) {
 	path := os.Getenv("DB_PATH")
 	if path == "" {
-		path = filepath.Join(defaultDir, instanceFileName(getEnv("DB_BOT_INSTANCE_ID", defaultInstanceID)))
+		name, err := instanceFileName(getEnv("DB_BOT_INSTANCE_ID", defaultInstanceID))
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.Join(defaultDir, name)
 	}
 
 	cfg := Config{
@@ -156,28 +163,20 @@ func NewFromEnvContext(ctx context.Context) (*DB, error) {
 	return NewContext(ctx, cfg)
 }
 
-// instanceFileName is the database file name for an instance id.
-//
-// The id is filtered down to characters that are safe in a file name, so a
-// value taken from the environment cannot escape the directory the instances
-// share or name a file outside it.
-func instanceFileName(instanceID string) string {
-	safe := strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			return r
-		case r == '-', r == '_':
-			return r
-		default:
-			return -1
-		}
-	}, instanceID)
-
-	if safe == "" {
-		safe = defaultInstanceID
+// Reject ambiguous IDs instead of stripping characters and sharing another
+// instance's database. Leave room for SQLite's journal in a 255-byte name.
+func instanceFileName(instanceID string) (string, error) {
+	if len(instanceID) == 0 || len(instanceID) > 255-len("pen-bot-.db-journal") {
+		return "", ErrInvalidInstanceID
 	}
-
-	return fmt.Sprintf("pen-bot-%s.db", safe)
+	for _, r := range instanceID {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+		default:
+			return "", ErrInvalidInstanceID
+		}
+	}
+	return "pen-bot-" + instanceID + ".db", nil
 }
 
 // dsn builds the connection string for a database file.

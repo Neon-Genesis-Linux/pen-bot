@@ -21,8 +21,18 @@ other's data:
 DB_BOT_INSTANCE_ID=pen-bot-1   # writes data/pen-bot-pen-bot-1.db
 ```
 
-Characters that are not letters, digits, `-` or `_` are dropped from the
-instance id, so the name cannot escape the directory it is in.
+Use up to 236 ASCII letters, digits, hyphens or underscores. An unset or
+empty ID selects `data/pen-bot-default.db`. On case-insensitive filesystems,
+choose IDs that differ by more than case.
+
+**Upgrading:** Older versions dropped unsupported characters. For example,
+`a/b` and `ab` both selected `data/pen-bot-ab.db`. If no characters remained,
+the bot used `data/pen-bot-default.db`. Check which file contains your data
+and set `DB_PATH` to that file before upgrading. If instances shared a file,
+verify its contents before assigning it to one of them.
+
+With an invalid ID and no `DB_PATH`, the bot logs an error and runs without
+a database. It does not rename files or create a replacement database.
 
 ## The container
 
