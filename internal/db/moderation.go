@@ -33,7 +33,7 @@ func GetModerationLogs(ctx context.Context, db *DB, guildID string, limit int, c
 		limit = 20
 	}
 
-	var args []interface{}
+	var args []any
 	var clauses []string
 
 	args = append(args, guildID)
