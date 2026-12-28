@@ -10,25 +10,13 @@ import (
 )
 
 func init() {
-	handlers := buildHandlers()
-	logger := slog.New(slog.NewMultiHandler(handlers...))
-	slog.SetDefault(logger)
-}
-
-func buildHandlers() (handlers []slog.Handler) {
-	var logLevel slog.Level
-
+	level := slog.LevelDebug
 	if os.Getenv("ENV") == "production" {
-		logLevel = slog.LevelInfo
-	} else {
-		logLevel = slog.LevelDebug
+		level = slog.LevelInfo
 	}
-
-	stdoutOpts := &slog.HandlerOptions{
+	handler := slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 		AddSource: true,
-		Level:     logLevel,
-	}
-	stdoutHandler := slog.NewTextHandler(os.Stdout, stdoutOpts)
-	handlers = append(handlers, stdoutHandler)
-	return
+		Level:     level,
+	})
+	slog.SetDefault(slog.New(handler))
 }
