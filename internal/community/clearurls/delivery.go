@@ -3,26 +3,23 @@ package clearurls
 import (
 	"context"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/rest"
+
+	"github.com/Neon-Genesis-Linux/pen-bot/internal/core"
 )
 
 func sendCleanedMessage(ctx context.Context, event *events.GuildMessageCreate, links []string) error {
-	const maxDescription = 4096
-
 	var description strings.Builder
 	length := 0
 	truncated := false
 	for _, link := range links {
 		// Angle brackets keep each link from expanding into a second embed.
 		line := "<" + link + ">\n"
-		// Discord's limits come from JavaScript string length, which counts
-		// UTF-16 code units rather than runes.
-		lineLength := len(utf16.Encode([]rune(line)))
-		if length+lineLength > maxDescription {
+		prefix, lineLength := core.UTF16Prefix(line, core.EmbedDescriptionLimit-length)
+		if len(prefix) < len(line) {
 			truncated = true
 			break
 		}
@@ -32,7 +29,7 @@ func sendCleanedMessage(ctx context.Context, event *events.GuildMessageCreate, l
 	if length == 0 {
 		return nil
 	}
-	if truncated && length < maxDescription {
+	if truncated && length < core.EmbedDescriptionLimit {
 		description.WriteString("…")
 	}
 

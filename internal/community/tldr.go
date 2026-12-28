@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/handler"
@@ -170,6 +171,22 @@ func handleTldr(data discord.SlashCommandInteractionData, e *handler.CommandEven
 	return sendTldr(e, command, platform, content)
 }
 
+func truncateDescription(text string) string {
+	if len(text) <= core.EmbedDescriptionLimit {
+		return text
+	}
+	prefix, units := core.UTF16Prefix(text, core.EmbedDescriptionLimit)
+	if len(prefix) == len(text) {
+		return text
+	}
+	// A two-unit rune may already have left room for the ellipsis.
+	if units == core.EmbedDescriptionLimit {
+		_, size := utf8.DecodeLastRuneInString(prefix)
+		prefix = prefix[:len(prefix)-size]
+	}
+	return prefix + "…"
+}
+
 func sendTldr(e *handler.CommandEvent, command, platform, rawMarkdown string) error {
 	lines := strings.Split(rawMarkdown, "\n")
 	var result strings.Builder
@@ -188,7 +205,7 @@ func sendTldr(e *handler.CommandEvent, command, platform, rawMarkdown string) er
 
 	embed := tldrEmbed(
 		fmt.Sprintf("%s (%s)", command, platform),
-		strings.TrimSpace(result.String()),
+		truncateDescription(strings.TrimSpace(result.String())),
 	).WithURL(fmt.Sprintf(
 		"https://github.com/tldr-pages/tldr/blob/main/pages/%s/%s.md",
 		url.PathEscape(platform), url.PathEscape(command),
