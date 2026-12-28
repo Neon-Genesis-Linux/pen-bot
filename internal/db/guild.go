@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -25,7 +26,7 @@ func GetGuild(ctx context.Context, db *DB, guildID string) (*Guild, error) {
 		&guild.CreatedAt,
 		&guild.UpdatedAt,
 	)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
